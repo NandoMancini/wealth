@@ -1,16 +1,10 @@
 import { useEffect, useId, useRef, useState } from 'react'
 import { GREEN } from '../utils'
 
-function smoothPath(pts: [number, number][]) {
+/** Straight segments, like a real market chart. */
+function linePath(pts: [number, number][]) {
   if (pts.length < 2) return ''
-  let d = `M${pts[0][0]},${pts[0][1]}`
-  for (let i = 1; i < pts.length - 1; i++) {
-    const mx = (pts[i][0] + pts[i + 1][0]) / 2
-    const my = (pts[i][1] + pts[i + 1][1]) / 2
-    d += ` Q${pts[i][0]},${pts[i][1]} ${mx},${my}`
-  }
-  const last = pts[pts.length - 1]
-  return d + ` L${last[0]},${last[1]}`
+  return pts.map(([x, y], i) => `${i ? 'L' : 'M'}${x.toFixed(1)},${y.toFixed(1)}`).join(' ')
 }
 
 interface Props {
@@ -49,7 +43,7 @@ export function LineChart({ values, color = GREEN, height = 220, fill = true, st
   const x = (i: number) => (i / (n - 1)) * w
   const y = (v: number) => (flat ? height - padBottom : padTop + (1 - (v - min) / span) * (height - padTop - padBottom))
   const pts = values.map((v, i) => [x(i), y(v)] as [number, number])
-  const line = smoothPath(pts)
+  const line = linePath(pts)
   const area = `${line} L${w},${height} L0,${height} Z`
 
   const pick = (clientX: number) => {

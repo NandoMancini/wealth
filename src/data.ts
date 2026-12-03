@@ -13,14 +13,14 @@ export const RANGE_LABEL: Record<Range, string> = {
 }
 
 const POINTS: Record<Range, number> = {
-  '1D': 48,
-  '1W': 56,
-  '1M': 60,
-  '3M': 70,
-  '6M': 80,
-  YTD: 90,
-  '1Y': 100,
-  ALL: 120,
+  '1D': 78,
+  '1W': 130,
+  '1M': 120,
+  '3M': 130,
+  '6M': 150,
+  YTD: 160,
+  '1Y': 180,
+  ALL: 220,
 }
 
 export function rangeDays(r: Range): number {
@@ -48,7 +48,14 @@ function mulberry32(a: number) {
   }
 }
 
-/** Deterministic fake price history that always ends on `end`. */
+/** Roughly normal random number from a uniform source. */
+const gauss = (rnd: () => number) => (rnd() + rnd() + rnd() + rnd() - 2) * Math.sqrt(3)
+
+/**
+ * Deterministic fake price history that always ends on `end`.
+ * Random walk with volatility clustering and the odd jump, pinned to a start and end value.
+ * `vol` is roughly the typical daily volatility (1.2% ~ a stock-heavy portfolio).
+ */
 export function makeSeries(key: string, range: Range, end: number, vol = 0.012, driftOverride?: number): number[] {
   const n = POINTS[range]
   if (!end) return Array(n).fill(0)
@@ -59,35 +66,28 @@ export function makeSeries(key: string, range: Range, end: number, vol = 0.012, 
   const raw = growing ? (0.012 + rnd() * 0.05) * (scale * 1.4) : (rnd() * 0.08 - 0.02) * scale
   const drift = driftOverride ?? Math.min(0.6, raw)
   const start = end / (1 + drift)
+
+  // per-point volatility: scales with the time each point spans (trading days)
+  const tradingDays = Math.max(days * (5 / 7), days === 1 ? 0.27 : 1)
+  const sigma = vol * 0.6 * Math.sqrt(tradingDays / n)
+
   const walk = [0]
-  let w = 0
+  let burst = 1
   for (let i = 1; i < n; i++) {
-    w += rnd() - 0.5
-    walk.push(w)
+    const z = gauss(rnd)
+    burst = 0.82 * burst + 0.18 * Math.abs(z) * 1.25 // volatile stretches cluster together
+    let step = sigma * (0.35 + 0.65 * burst) * z
+    if (rnd() < 0.025) step += sigma * 3.2 * (rnd() < 0.5 ? -1 : 1) // occasional news jump
+    walk.push(walk[i - 1] + step)
   }
-  // smooth the walk so charts have gentle swings rather than jitter
-  let sm = walk
-  for (let pass = 0; pass < 3; pass++) {
-    sm = sm.map((_, i) => {
-      let sum = 0
-      let cnt = 0
-      for (let k = -3; k <= 3; k++) {
-        const j = i + k
-        if (j >= 0 && j < n) {
-          sum += sm[j]
-          cnt++
-        }
-      }
-      return sum / cnt
-    })
-  }
-  const last = sm[n - 1]
-  const bridge = sm.map((v, i) => v - last * (i / (n - 1)) - sm[0] * (1 - i / (n - 1)))
-  const peak = Math.max(...bridge.map(Math.abs)) || 1
-  const amp = Math.abs(end) * vol * scale * 1.5
-  return bridge.map((b, i) => {
+
+  // brownian bridge so the path starts at `start` and lands exactly on `end`
+  const total = Math.log(end / start)
+  const lastW = walk[n - 1]
+  return walk.map((w, i) => {
+    if (i === n - 1) return end
     const t = i / (n - 1)
-    return i === n - 1 ? end : start + (end - start) * t + (b / peak) * amp
+    return start * Math.exp(total * t + (w - lastW * t))
   })
 }
 
